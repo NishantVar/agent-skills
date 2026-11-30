@@ -60,6 +60,8 @@ def _launch_error(binary):
 class CodexAdapter:
     runtime = "codex"
     bin = "codex"
+    # Codex's startup "Update available" prompt blocks an unattended launch.
+    launch_flags = ["-c", "check_for_update_on_startup=false"]
     has_agent_dir = True
     default_model = None
     default_effort = "xhigh"

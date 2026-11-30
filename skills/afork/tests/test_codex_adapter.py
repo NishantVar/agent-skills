@@ -198,3 +198,16 @@ def test_persona_styles_render_per_adapter(tmp_path):
     script = (Path(wd) / "launch.sh").read_text()
     assert '--append-system-prompt "$DIR/persona.txt"' in script
     assert "$(cat" not in script
+
+
+def test_codex_launch_disables_startup_update_prompt(tmp_path):
+    # Codex's "Update available" startup prompt blocks an unattended launch
+    # until someone answers it, so every Codex launch turns the check off.
+    a = CodexAdapter()
+    command, _, _, _ = build_launch(a, None, "none", None, "xhigh", "")
+    assert "check_for_update_on_startup=false" in command
+    _, workdir, _, _ = build_launch(
+        a, "reviewer", "read-only", None, "high", "persona",
+        root=str(tmp_path / "w"))
+    assert "check_for_update_on_startup=false" in (
+        Path(workdir) / "launch.sh").read_text()

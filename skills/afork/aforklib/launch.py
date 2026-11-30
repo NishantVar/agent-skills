@@ -1,6 +1,6 @@
 """Launch-command builder — adapter-driven, one path for every runtime.
 
-argv = [bin] + permission_flags(posture) + model_flags + effort_flags.
+argv = [bin] + permission_flags(posture) + launch_flags + model_flags + effort_flags.
 
 Two shapes:
 
@@ -133,6 +133,7 @@ def build_launch(adapter, agent, posture, model, effort, persona, root=None,
     stamped as FLUX_ROLE_ID in the launched environment when set."""
     argv = [adapter.bin]
     argv += adapter.permission_flags(posture)
+    argv += getattr(adapter, "launch_flags", [])
     if model:
         argv += adapter.model_flag(model)
     if effort:
