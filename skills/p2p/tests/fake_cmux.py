@@ -33,6 +33,8 @@ class FakeCmux:
     reads: list[tuple[str, str | None]] = field(default_factory=list)
     # Scripted scrollback returned by read_screen, keyed by surface_ref.
     screen_text: dict[str, str] = field(default_factory=dict)
+    # Records every transport.rename_tab call: (surface, new_title).
+    renames: list[tuple[str, str]] = field(default_factory=list)
 
     def add(self, **kw) -> FakeSurface:
         s = FakeSurface(**kw)
@@ -86,6 +88,7 @@ class FakeCmux:
             # tree read reflects the rename. Without this, subsequent
             # sweeps that compare manifest.title vs current cmux title
             # would reap a just-renamed agent's own manifest.
+            self.renames.append((surf, new_title))
             for s in self.surfaces:
                 if s.surface_ref == surf:
                     s.title = new_title

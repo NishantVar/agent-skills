@@ -67,23 +67,37 @@ def empty_message(rerun_argv: list[str] | None = None) -> dict:
 
 def title_collision(title: str, workspace_ref: str,
                     holder_surface: str,
-                    rerun_argv: list[str] | None = None) -> dict:
+                    rerun_argv: list[str] | None = None,
+                    retitle_required: bool = False) -> dict:
     """Another live agent in the workspace already holds `title`.
     Mechanical retry: pick a different --my-title and rerun. Envelope
     matches: retryable=True with rerun_argv populated. The agent must
     pick a fresh title from its own role context (do NOT bounce to the
-    human) — see also info_needed(self_title) instructional wording."""
+    human) — see also info_needed(self_title) instructional wording.
+
+    `retitle_required`: the colliding title is a fresh pane's protected
+    tab title, which only a deliberate retitle can leave, so the
+    guidance and rerun_argv add --retitle."""
+    rerun_argv = list(rerun_argv or [])
+    if retitle_required:
+        if "--retitle" not in rerun_argv:
+            rerun_argv.append("--retitle")
+        rerun_how = ("rerun with --my-title <new> --retitle (this "
+                     "pane's tab title is protected; only a deliberate "
+                     "--retitle leaves it)")
+    else:
+        rerun_how = "rerun with --my-title <new>"
     return _base(
         "title_collision",
         f"Tab title {title!r} is already held by another live tab at "
         f"{holder_surface} in workspace {workspace_ref}.",
-        "Pick a different --my-title (snake_case, role-reflective — "
-        "choose from your own role context, do not ask the human) and "
-        "rerun. Titles must be unique within a workspace; routing is "
-        "by (workspace, title).",
+        "Pick a different title (snake_case, role-reflective — choose "
+        "from your own role context, do not ask the human) and "
+        f"{rerun_how}. Titles must be unique within a workspace; routing "
+        "is by (workspace, title).",
         action="pick_self_title",
         retryable=True,
-        rerun_argv=rerun_argv or [],
+        rerun_argv=rerun_argv,
         holder_surface=holder_surface,
         workspace_ref=workspace_ref,
     )
@@ -101,14 +115,15 @@ def self_title_conflict(current_title: str, suggested_title: str,
     pick.
 
     The prepared `rerun_argv` is the RE-TASK replay only: it swaps the
-    soft `--bootstrap-suggested-title` for the deliberate `--my-title`
-    override. The instruction is explicit that this replay is for the
+    soft `--bootstrap-suggested-title` for the deliberate
+    `--my-title <t> --retitle` override. The instruction is explicit that this replay is for the
     re-task case alone — a misrouted target must NOT rerun; it replies
     with a misroute notice instead."""
     rerun_argv = rerun_argv or []
     retask_argv = _drop_flag(rerun_argv, "--bootstrap-suggested-title")
     if suggested_title:
-        retask_argv = retask_argv + ["--my-title", suggested_title]
+        retask_argv = retask_argv + ["--my-title", suggested_title,
+                                     "--retitle"]
     return _base(
         "self_title_conflict",
         f"This surface is already registered under the title "
@@ -118,8 +133,9 @@ def self_title_conflict(current_title: str, suggested_title: str,
         "routed by tab title, so it can land on the wrong pane. Decide "
         "from your own role context: (a) if you have genuinely been "
         f"RE-TASKED to {suggested_title!r}, rerun with --my-title "
-        f"{suggested_title} to re-register (your prior title is kept in "
-        "former_titles so peers addressing it still bridge to you); "
+        f"{suggested_title} --retitle to re-register (your prior title "
+        "is kept in former_titles so peers addressing it still bridge "
+        "to you); "
         f"(b) if this bootstrap was MISROUTED to you and you are still "
         f"{current_title!r}, do NOT register — reply to the sender with a "
         "short misroute notice naming your actual title (the p2p "

@@ -13,6 +13,9 @@ from fake_cmux import FakeCmux
 
 MY_SURFACE = "surface:100"
 MY_WS = "workspace:1"
+# A fresh pane's auto tab title. First registration takes --my-title only
+# when the tab title is not already a p2p name.
+FRESH_AUTO_TITLE = "claude"
 
 
 def _seed_self(tmp_registry, title="me", ws=MY_WS):
@@ -217,6 +220,7 @@ def test_unregistered_with_meaningful_tab_adopts_current_title(
 
 
 def test_unregistered_autoregisters_with_my_title(tmp_registry, fc):
+    fc.surfaces[0].title = FRESH_AUTO_TITLE
     fc.add(workspace_ref=MY_WS, workspace_title="Self",
            surface_ref="surface:200", title="peer")
     registry.register("peer", "surface:200", MY_WS,
@@ -256,6 +260,7 @@ def test_bootstrap_suggested_title_beats_fallback(tmp_registry, fc):
 
 
 def test_my_title_beats_bootstrap_suggested(tmp_registry, fc):
+    fc.surfaces[0].title = FRESH_AUTO_TITLE
     fc.add(workspace_ref=MY_WS, workspace_title="Self",
            surface_ref="surface:200", title="peer")
     registry.register("peer", "surface:200", MY_WS,
@@ -274,6 +279,7 @@ def test_my_title_collision_blocks_registration(tmp_registry, fc):
     workspace returns title_collision; self is not registered."""
     # The holder's tab title must match its manifest title — otherwise
     # the sweep reaps it as a renamed-outside-of-p2p manifest.
+    fc.surfaces[0].title = FRESH_AUTO_TITLE
     fc.add(workspace_ref=MY_WS, workspace_title="Self",
            surface_ref="surface:200", title="taken")
     registry.register("taken", "surface:200", MY_WS,
@@ -296,6 +302,7 @@ def test_my_title_collision_does_not_rename_own_tab(tmp_registry, fc):
     """QA-C regression: title_collision must not leave the caller's
     cmux tab visibly renamed. Probe-before-rename means the tab keeps
     its prior title when the handoff fires."""
+    fc.surfaces[0].title = FRESH_AUTO_TITLE
     fc.add(workspace_ref=MY_WS, workspace_title="Self",
            surface_ref="surface:200", title="taken")
     registry.register("taken", "surface:200", MY_WS,
@@ -304,9 +311,9 @@ def test_my_title_collision_does_not_rename_own_tab(tmp_registry, fc):
                     fallback_self_title=None, rerun_argv=[])
     assert out["code"] == "title_collision"
     # Caller's tab title must still be its pre-call value, not the
-    # colliding `taken`. The fc fixture seeds my_surface with title="me".
+    # colliding `taken`. This fresh pane starts on an auto title.
     my_tab = next(s for s in fc.surfaces if s.surface_ref == MY_SURFACE)
-    assert my_tab.title == "me"
+    assert my_tab.title == FRESH_AUTO_TITLE
 
 
 def test_my_title_collision_rolls_back_rename_on_toctou(
@@ -317,6 +324,7 @@ def test_my_title_collision_rolls_back_rename_on_toctou(
     rename must be rolled back so the caller's tab doesn't end up
     visibly renamed."""
     # Force the TOCTOU scenario by mocking would_collide() to lie.
+    fc.surfaces[0].title = FRESH_AUTO_TITLE
     monkeypatch.setattr(registry, "would_collide",
                         lambda *a, **kw: None)
     fc.add(workspace_ref=MY_WS, workspace_title="Self",
@@ -328,12 +336,13 @@ def test_my_title_collision_rolls_back_rename_on_toctou(
     assert out["code"] == "title_collision"
     # Tab must be rolled back to its pre-call title, not left as `taken`.
     my_tab = next(s for s in fc.surfaces if s.surface_ref == MY_SURFACE)
-    assert my_tab.title == "me"
+    assert my_tab.title == FRESH_AUTO_TITLE
 
 
 def test_my_title_no_collision_renames_and_registers(tmp_registry, fc):
     """Sanity for the happy path: non-colliding --my-title on first
     registration still renames the tab AND writes the manifest."""
+    fc.surfaces[0].title = FRESH_AUTO_TITLE
     fc.add(workspace_ref=MY_WS, workspace_title="Self",
            surface_ref="surface:200", title="peer_a")
     registry.register("peer_a", "surface:200", MY_WS,
@@ -345,6 +354,114 @@ def test_my_title_no_collision_renames_and_registers(tmp_registry, fc):
     assert my_tab.title == "qa_lead"
     me = registry.get_self(MY_SURFACE)
     assert me["title"] == "qa_lead"
+
+
+def _fresh_pane_with_peer(fc, tab_title):
+    """Unregistered caller pane titled `tab_title`, plus a registered
+    live peer `peer_a` to send to."""
+    fc.surfaces[0].title = tab_title
+    fc.add(workspace_ref=MY_WS, workspace_title="Self",
+           surface_ref="surface:200", title="peer_a")
+    registry.register("peer_a", "surface:200", MY_WS,
+                      live_set={MY_SURFACE, "surface:200"})
+
+
+def test_fresh_pane_with_p2p_shaped_title_keeps_tab_title(
+        tmp_registry, fc):
+    """3a. A Leo pane launched without a p2p manifest is already titled
+    `leo_flux`. A native subagent's first send with its own --my-title
+    must register the pane as `leo_flux`, frame under it, and not rename
+    the tab."""
+    _fresh_pane_with_peer(fc, "leo_flux")
+    out = send.send("peer_a", "hi", my_title="security_engineer",
+                    fallback_self_title=None, rerun_argv=[])
+    assert out["ok"]
+    assert fc.renames == []
+    assert registry.get_self(MY_SURFACE)["title"] == "leo_flux"
+    assert fc.sent[0][2].startswith("[from: leo_flux]")
+    assert out["self_title"] == "leo_flux"
+    assert out["ignored_my_title"] == "security_engineer"
+
+
+@pytest.mark.parametrize("tab_title", ["claude", "\u2733 Claude Code",
+                                       "~/git/flux", "Leo-Flux", ""])
+def test_fresh_pane_with_generic_or_auto_title_renames(
+        tmp_registry, fc, tab_title):
+    """3b. A generic or auto tab title is not a p2p name, so first
+    registration takes --my-title and renames the tab as before."""
+    _fresh_pane_with_peer(fc, tab_title)
+    out = send.send("peer_a", "hi", my_title="reviewer",
+                    fallback_self_title=None, rerun_argv=[])
+    assert out["ok"]
+    assert fc.renames == [(MY_SURFACE, "reviewer")]
+    assert registry.get_self(MY_SURFACE)["title"] == "reviewer"
+    assert fc.sent[0][2].startswith("[from: reviewer]")
+    assert "ignored_my_title" not in out
+
+
+def test_fresh_pane_with_p2p_shaped_title_retitle_renames(
+        tmp_registry, fc):
+    """3c. --retitle overrides: the fresh `leo_flux` pane registers
+    under --my-title and is renamed."""
+    _fresh_pane_with_peer(fc, "leo_flux")
+    out = send.send("peer_a", "hi", my_title="security_engineer",
+                    fallback_self_title=None, rerun_argv=[],
+                    retitle=True)
+    assert out["ok"]
+    assert fc.renames == [(MY_SURFACE, "security_engineer")]
+    assert registry.get_self(MY_SURFACE)["title"] == "security_engineer"
+    assert fc.sent[0][2].startswith("[from: security_engineer]")
+    assert "ignored_my_title" not in out
+
+
+def test_fresh_pane_with_p2p_shaped_title_case_only_my_title_keeps_tab(
+        tmp_registry, fc):
+    """3d. A case-only --my-title difference on a protected fresh pane
+    still registers the tab title exactly as shown, with no rename."""
+    _fresh_pane_with_peer(fc, "leo_flux")
+    out = send.send("peer_a", "hi", my_title="Leo_Flux",
+                    fallback_self_title=None, rerun_argv=[])
+    assert out["ok"]
+    assert fc.renames == []
+    assert registry.get_self(MY_SURFACE)["title"] == "leo_flux"
+    assert fc.sent[0][2].startswith("[from: leo_flux]")
+
+
+@pytest.mark.parametrize("asserted", ["security_engineer", None])
+def test_fresh_pane_kept_title_collision_guides_retitle(
+        tmp_registry, fc, asserted):
+    """3e. When the protected tab title is already held by another live
+    tab, title_collision guides a deliberate --my-title <new> --retitle,
+    and that guided rerun registers, renames and delivers. This holds
+    whether the tab title was kept over an asserted --my-title or adopted
+    because the caller asserted none."""
+    _fresh_pane_with_peer(fc, "leo_flux")
+    fc.add(workspace_ref=MY_WS, workspace_title="Self",
+           surface_ref="surface:300", title="leo_flux")
+    registry.register("leo_flux", "surface:300", MY_WS,
+                      live_set={MY_SURFACE, "surface:200", "surface:300"})
+    rerun = ["agent_msg.py", "send", "--peer", "peer_a"]
+    if asserted:
+        rerun += ["--my-title", asserted]
+    rerun += ["--message-file", "/tmp/x"]
+    out = send.send("peer_a", "hi", my_title=asserted,
+                    fallback_self_title=None, rerun_argv=rerun)
+    assert out["ok"] is False
+    assert out["code"] == "title_collision"
+    assert out["holder_surface"] == "surface:300"
+    assert "--retitle" in out["rerun_argv"]
+    assert "--retitle" in out["agent_instruction"]
+    assert fc.renames == []
+    assert fc.sent == []
+    assert registry.get_self(MY_SURFACE) is None
+
+    out = send.send("peer_a", "hi", my_title="leo_flux_2",
+                    fallback_self_title=None, rerun_argv=[],
+                    retitle=True)
+    assert out["ok"]
+    assert fc.renames == [(MY_SURFACE, "leo_flux_2")]
+    assert registry.get_self(MY_SURFACE)["title"] == "leo_flux_2"
+    assert fc.sent[0][2].startswith("[from: leo_flux_2]")
 
 
 def test_peer_not_found_when_workspace_empty_of_siblings(
@@ -858,13 +975,56 @@ def test_bootstrap_suggested_conflicting_with_existing_returns_handoff(
     # The prepared re-task replay swaps the soft suggested-title for the
     # deliberate --my-title override.
     assert "--bootstrap-suggested-title" not in out["rerun_argv"]
-    assert out["rerun_argv"][-2:] == ["--my-title", "flux_griller"]
+    assert out["rerun_argv"][-3:] == ["--my-title", "flux_griller",
+                                      "--retitle"]
+    assert "--retitle" in out["agent_instruction"]
 
 
-def test_my_title_reidentifies_over_existing_manifest(tmp_registry, fc):
-    """Deliberate re-identification: an explicit --my-title that differs
-    from the registered title re-registers under the new title, renames
-    the tab, preserves the prior title in former_titles for peer_renamed
+def test_differing_my_title_on_registered_surface_keeps_registered_title(
+        tmp_registry, fc):
+    """Subagent pane-title regression. A native subagent shares its
+    parent's pane and environment, so its send resolves to the parent's
+    already-registered surface. Its differing --my-title must NOT rename
+    the tab or re-register: the message goes out under the registered
+    title and the result says the asserted title was ignored."""
+    _seed_self(tmp_registry, title="leo_flux")
+    fc.surfaces[0].title = "leo_flux"
+    fc.add(workspace_ref=MY_WS, workspace_title="Self",
+           surface_ref="surface:200", title="flux_lead")
+    registry.register("flux_lead", "surface:200", MY_WS,
+                      live_set={MY_SURFACE, "surface:200"})
+    out = send.send("flux_lead", "ack", my_title="security_engineer",
+                    fallback_self_title=None, rerun_argv=[])
+    assert out["ok"]
+    assert fc.sent[0][2].startswith("[from: leo_flux]")
+    assert fc.renames == []
+    me = registry.get_self(MY_SURFACE)
+    assert me["title"] == "leo_flux"
+    assert "former_titles" not in me
+    assert out["self_title"] == "leo_flux"
+    assert out["ignored_my_title"] == "security_engineer"
+
+
+def test_matching_my_title_on_registered_surface_reports_nothing_ignored(
+        tmp_registry, fc):
+    _seed_self(tmp_registry, title="leo_flux")
+    fc.surfaces[0].title = "leo_flux"
+    fc.add(workspace_ref=MY_WS, workspace_title="Self",
+           surface_ref="surface:200", title="flux_lead")
+    registry.register("flux_lead", "surface:200", MY_WS,
+                      live_set={MY_SURFACE, "surface:200"})
+    out = send.send("flux_lead", "ack", my_title="leo_flux",
+                    fallback_self_title=None, rerun_argv=[])
+    assert out["ok"]
+    assert "ignored_my_title" not in out
+    assert fc.renames == []
+
+
+def test_my_title_with_retitle_reidentifies_over_existing_manifest(
+        tmp_registry, fc):
+    """Deliberate re-identification: --my-title plus --retitle on a
+    registered surface re-registers under the new title, renames the
+    tab, preserves the prior title in former_titles for peer_renamed
     bridging, and frames outgoing messages under the NEW identity. This is
     the resolution path the self_title_conflict handoff points a genuinely
     re-tasked agent toward."""
@@ -875,14 +1035,17 @@ def test_my_title_reidentifies_over_existing_manifest(tmp_registry, fc):
     registry.register("flux_lead", "surface:200", MY_WS,
                       live_set={MY_SURFACE, "surface:200"})
     out = send.send("flux_lead", "ack", my_title="flux_griller",
-                    fallback_self_title=None, rerun_argv=[])
+                    fallback_self_title=None, rerun_argv=[],
+                    retitle=True)
     assert out["ok"]
     me = registry.get_self(MY_SURFACE)
     assert me["title"] == "flux_griller"
     assert me["former_titles"] == ["phase2_flux_issues"]
     my_tab = next(s for s in fc.surfaces if s.surface_ref == MY_SURFACE)
     assert my_tab.title == "flux_griller"
+    assert fc.renames == [(MY_SURFACE, "flux_griller")]
     assert fc.sent[0][2].startswith("[from: flux_griller]")
+    assert "ignored_my_title" not in out
 
 
 def test_bootstrap_suggested_matching_existing_is_noop(tmp_registry, fc):

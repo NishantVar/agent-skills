@@ -3,7 +3,10 @@
 Single-identifier model: the cmux tab title is the routing key. There
 is no manifest `name` field anymore — `title` IS the identity.
 
-Self-naming precedence on first send (no existing manifest):
+Self-naming on first send (no existing manifest): when the tab title is
+already a p2p name (snake_case, not generic) and differs from --my-title,
+register under the tab title without renaming (the result names the
+ignored --my-title) unless --retitle. Otherwise precedence:
   1. --my-title (explicit caller choice; triggers tab rename + register)
   2. --bootstrap-suggested-title (from an inbound bootstrap)
   3. scrollback-derived fallback (from a [p2p-bootstrap] block in the
@@ -13,9 +16,13 @@ Self-naming precedence on first send (no existing manifest):
      info_needed targeted at the CALLING AGENT to pick a meaningful
      name from its role context.
 
-On an ALREADY-registered surface, a differing --my-title is a deliberate
-re-identification (re-register + rename, prior title -> former_titles),
-while a differing --bootstrap-suggested-title returns self_title_conflict
+On an ALREADY-registered surface, a differing --my-title is ignored: the
+send goes out under the registered title and the result names the ignored
+title. A native subagent shares its parent's pane and environment, so its
+--my-title must not rename the parent's tab. Deliberate re-identification
+needs --retitle with --my-title (re-register + rename, prior title ->
+former_titles). A differing --bootstrap-suggested-title returns
+self_title_conflict
 rather than silently keeping the stale identity or adopting a possibly
 misrouted one — see _ensure_self.
 
@@ -39,6 +46,8 @@ The non-trivial branches:
 
 from __future__ import annotations
 
+import re
+
 from . import bootstrap as _bootstrap
 from . import errors, registry, resolve, surface, transport
 
@@ -49,6 +58,14 @@ GENERIC_TITLES = frozenset({
     "", "claude", "claude-code", "codex", "gemini", "shell", "bash",
     "zsh",
 })
+
+# A tab title already shaped like a p2p name (snake_case, not a generic
+# runtime default) was set on purpose by whoever launched the pane.
+_P2P_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def _is_p2p_name(title: str) -> bool:
+    return bool(_P2P_NAME.match(title)) and title not in GENERIC_TITLES
 
 
 def _success(addressed: str, title: str | None, surf: str,
@@ -88,6 +105,18 @@ def _frame(me_title: str, body: str, one_way: bool) -> str:
     return f"[from: {tag}] {body}{trailer}"
 
 
+def _note_ignored_title(result: dict, me: dict,
+                        my_title: str | None, retitle: bool) -> dict:
+    """On a successful send from an already-registered surface whose
+    differing --my-title was not applied (no --retitle), report that the
+    registered title was kept and the asserted one ignored."""
+    if (result.get("ok") and my_title and not retitle
+            and my_title.casefold() != me.get("title", "").casefold()):
+        result["self_title"] = me.get("title")
+        result["ignored_my_title"] = my_title
+    return result
+
+
 def _extend_former(existing: dict, old_title: str) -> list[str]:
     """former_titles for a re-identified manifest: the prior list plus
     the title being retired (deduped). Powers peer_renamed bridging so
@@ -104,25 +133,33 @@ def _ensure_self(my_surface: str | None,
                  fallback_self_title: str | None,
                  live_set: set[str],
                  surfaces: dict[str, dict],
-                 rerun_argv: list[str]) -> tuple[dict | None, dict | None]:
+                 rerun_argv: list[str],
+                 retitle: bool = False) -> tuple[dict | None, dict | None]:
     """Returns (self_manifest, handoff). Exactly one is non-None.
 
-    First send (no manifest) precedence: --my-title > bootstrap-suggested
+    First send (no manifest): if the current tab title is already a p2p
+    name (snake_case, not generic) and differs from --my-title, register
+    under the tab title without renaming, unless --retitle. Otherwise
+    precedence: --my-title > bootstrap-suggested
     > scrollback-fallback > current cmux title (if meaningful) >
     info_needed targeted at the calling agent. The current cmux tab title
     is adopted ONLY when it isn't a generic spawn default (`claude`,
     etc.) — generic titles are opaque to peers reading `[from: ...]`.
 
     Already-registered surface:
-      * --my-title matching (or absent) -> no-op, keep the identity.
-      * --my-title DIFFERING -> deliberate re-identification: re-register
-        under it (rename tab, prior title -> former_titles).
+      * --my-title matching, absent, or DIFFERING without --retitle ->
+        no-op, keep the identity (`send` reports a differing title as
+        ignored). A native subagent resolves to its parent's surface,
+        so honoring its --my-title would rename the parent's pane.
+      * --my-title DIFFERING with --retitle -> deliberate
+        re-identification: re-register under it (rename tab, prior
+        title -> former_titles).
       * --bootstrap-suggested-title DIFFERING -> NOT auto-adopted. A
         bootstrap is routed by tab title and can land on a pane that
         already holds a real, different role, so adopting silently would
         either keep framing under a stale prior role or hijack the pane.
         Return self_title_conflict so the agent decides re-task
-        (--my-title) vs misroute-bounce.
+        (--my-title --retitle) vs misroute-bounce.
     """
     if my_surface is None:
         return None, errors.not_in_cmux()
@@ -132,9 +169,11 @@ def _ensure_self(my_surface: str | None,
 
     existing = registry.get_self(my_surface)
     carry_former: list[str] | None = None
+    protected_title = False
     if existing is not None:
         existing_title = existing.get("title", "")
-        if my_title and my_title.casefold() != existing_title.casefold():
+        if (retitle and my_title
+                and my_title.casefold() != existing_title.casefold()):
             # Deliberate re-identification (the resolution path the
             # self_title_conflict handoff points a re-tasked agent to).
             chosen = my_title
@@ -145,10 +184,21 @@ def _ensure_self(my_surface: str | None,
             return None, errors.self_title_conflict(
                 existing_title, bootstrap_suggested_title, rerun_argv)
         else:
-            # Already registered, no conflicting assertion: --my-title on
-            # a matching subsequent call is a no-op. Renaming mid-session
-            # would break peers that route by the prior title.
+            # Already registered and no deliberate --retitle: --my-title
+            # is a no-op. Renaming mid-session would break peers that
+            # route by the prior title, and a native subagent sharing
+            # this pane would otherwise rename its parent.
             return existing, None
+    elif my_title and not retitle and _is_p2p_name(current_title):
+        # Fresh pane whose launcher already gave it a p2p name (e.g. a
+        # Leo pane titled `leo_flux` with no manifest yet). A native
+        # subagent's first send lands here; register under the tab title
+        # exactly as shown (case-only --my-title differences included)
+        # rather than renaming the parent. `send` reports a differing
+        # --my-title as ignored. Leaving a protected title takes a
+        # deliberate --retitle, so a collision guides one.
+        chosen = current_title
+        protected_title = True
     else:
         chosen = my_title or bootstrap_suggested_title or fallback_self_title
         if chosen is None:
@@ -156,6 +206,11 @@ def _ensure_self(my_surface: str | None,
                 chosen = current_title
             else:
                 return None, errors.info_needed(["self_title"], rerun_argv)
+        # Whichever route kept a launcher-set p2p tab title (e.g. adopted
+        # because no --my-title was asserted), a collision on it must
+        # guide a deliberate --retitle, as on the branch above.
+        protected_title = (not retitle and chosen == current_title
+                           and _is_p2p_name(current_title))
 
     # Probe for collision BEFORE renaming so a title_collision handoff
     # doesn't leave the caller's cmux tab visibly renamed while the
@@ -170,7 +225,7 @@ def _ensure_self(my_surface: str | None,
         if holder is not None:
             return None, errors.title_collision(
                 chosen, workspace_ref or "", holder,
-                rerun_argv=rerun_argv)
+                rerun_argv=rerun_argv, retitle_required=protected_title)
         transport.rename_tab(my_surface, workspace_ref, chosen)
         renamed = True
         # Reflect the rename in the in-memory snapshot so subsequent
@@ -198,7 +253,7 @@ def _ensure_self(my_surface: str | None,
                     surfaces[my_surface] = pre_rename_surf
             return None, errors.title_collision(
                 chosen, err["workspace_ref"], err["holder_surface"],
-                rerun_argv=rerun_argv)
+                rerun_argv=rerun_argv, retitle_required=protected_title)
         if kind == "not_in_cmux":
             return None, errors.not_in_cmux()
         return None, errors.info_needed(["self_title"], rerun_argv)
@@ -266,7 +321,8 @@ def send(peer: str | None, body: str,
          bootstrap_suggested_title: str | None = None,
          scope_workspace_ref: str | None = None,
          scope_window_ref: str | None = None,
-         one_way: bool = False) -> dict:
+         one_way: bool = False,
+         retitle: bool = False) -> dict:
     """Orchestrator. `peer_surface` skips title resolution and routes
     directly — used when the caller already knows the peer's surface
     (e.g. from an inline [p2p-bootstrap] block).
@@ -293,7 +349,7 @@ def send(peer: str | None, body: str,
 
     me, handoff = _ensure_self(
         my_surf, my_title, bootstrap_suggested_title,
-        fallback_self_title, live, surfaces, rerun_argv)
+        fallback_self_title, live, surfaces, rerun_argv, retitle=retitle)
     if handoff is not None:
         return handoff
     assert me is not None
@@ -346,11 +402,11 @@ def send(peer: str | None, body: str,
     stale_peer_surface: str | None = None
     if peer_surface:
         if peer_surface in surfaces:
-            return _send_to_explicit_surface(
+            return _note_ignored_title(_send_to_explicit_surface(
                 peer=peer, body=body, me=me,
                 peer_surface=peer_surface, surfaces=surfaces,
                 manifests=manifests, rerun_argv=rerun_argv,
-                one_way=one_way)
+                one_way=one_way), me, my_title, retitle)
         if peer is None:
             return errors.peer_not_found(peer_surface,
                                          rerun_argv=rerun_argv)
@@ -427,7 +483,7 @@ def send(peer: str | None, body: str,
         transport.send_buffer(r.surface_ref, r.workspace_ref, text)
         kind_out = "message"
 
-    return _success(
+    return _note_ignored_title(_success(
         addressed=addressed_string,
         title=r.title,
         surf=r.surface_ref,
@@ -438,4 +494,4 @@ def send(peer: str | None, body: str,
         kind=kind_out,
         one_way=one_way,
         previous_surface=stale_peer_surface,
-    )
+    ), me, my_title, retitle)
