@@ -206,6 +206,11 @@ def _ensure_self(my_surface: str | None,
                 chosen = current_title
             else:
                 return None, errors.info_needed(["self_title"], rerun_argv)
+        # Whichever route kept a launcher-set p2p tab title (e.g. adopted
+        # because no --my-title was asserted), a collision on it must
+        # guide a deliberate --retitle, as on the branch above.
+        protected_title = (not retitle and chosen == current_title
+                           and _is_p2p_name(current_title))
 
     # Probe for collision BEFORE renaming so a title_collision handoff
     # doesn't leave the caller's cmux tab visibly renamed while the

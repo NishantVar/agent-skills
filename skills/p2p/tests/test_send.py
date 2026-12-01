@@ -427,18 +427,24 @@ def test_fresh_pane_with_p2p_shaped_title_case_only_my_title_keeps_tab(
     assert fc.sent[0][2].startswith("[from: leo_flux]")
 
 
-def test_fresh_pane_kept_title_collision_guides_retitle(tmp_registry, fc):
+@pytest.mark.parametrize("asserted", ["security_engineer", None])
+def test_fresh_pane_kept_title_collision_guides_retitle(
+        tmp_registry, fc, asserted):
     """3e. When the protected tab title is already held by another live
     tab, title_collision guides a deliberate --my-title <new> --retitle,
-    and that guided rerun registers, renames and delivers."""
+    and that guided rerun registers, renames and delivers. This holds
+    whether the tab title was kept over an asserted --my-title or adopted
+    because the caller asserted none."""
     _fresh_pane_with_peer(fc, "leo_flux")
     fc.add(workspace_ref=MY_WS, workspace_title="Self",
            surface_ref="surface:300", title="leo_flux")
     registry.register("leo_flux", "surface:300", MY_WS,
                       live_set={MY_SURFACE, "surface:200", "surface:300"})
-    rerun = ["agent_msg.py", "send", "--peer", "peer_a",
-             "--my-title", "security_engineer", "--message-file", "/tmp/x"]
-    out = send.send("peer_a", "hi", my_title="security_engineer",
+    rerun = ["agent_msg.py", "send", "--peer", "peer_a"]
+    if asserted:
+        rerun += ["--my-title", asserted]
+    rerun += ["--message-file", "/tmp/x"]
+    out = send.send("peer_a", "hi", my_title=asserted,
                     fallback_self_title=None, rerun_argv=rerun)
     assert out["ok"] is False
     assert out["code"] == "title_collision"
