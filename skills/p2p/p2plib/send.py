@@ -169,6 +169,7 @@ def _ensure_self(my_surface: str | None,
 
     existing = registry.get_self(my_surface)
     carry_former: list[str] | None = None
+    protected_title = False
     if existing is not None:
         existing_title = existing.get("title", "")
         if (retitle and my_title
@@ -188,14 +189,16 @@ def _ensure_self(my_surface: str | None,
             # route by the prior title, and a native subagent sharing
             # this pane would otherwise rename its parent.
             return existing, None
-    elif (my_title and not retitle and _is_p2p_name(current_title)
-          and my_title.casefold() != current_title.casefold()):
+    elif my_title and not retitle and _is_p2p_name(current_title):
         # Fresh pane whose launcher already gave it a p2p name (e.g. a
         # Leo pane titled `leo_flux` with no manifest yet). A native
         # subagent's first send lands here; register under the tab title
-        # rather than renaming the parent. `send` reports the ignored
-        # --my-title.
+        # exactly as shown (case-only --my-title differences included)
+        # rather than renaming the parent. `send` reports a differing
+        # --my-title as ignored. Leaving a protected title takes a
+        # deliberate --retitle, so a collision guides one.
         chosen = current_title
+        protected_title = True
     else:
         chosen = my_title or bootstrap_suggested_title or fallback_self_title
         if chosen is None:
@@ -217,7 +220,7 @@ def _ensure_self(my_surface: str | None,
         if holder is not None:
             return None, errors.title_collision(
                 chosen, workspace_ref or "", holder,
-                rerun_argv=rerun_argv)
+                rerun_argv=rerun_argv, retitle_required=protected_title)
         transport.rename_tab(my_surface, workspace_ref, chosen)
         renamed = True
         # Reflect the rename in the in-memory snapshot so subsequent
@@ -245,7 +248,7 @@ def _ensure_self(my_surface: str | None,
                     surfaces[my_surface] = pre_rename_surf
             return None, errors.title_collision(
                 chosen, err["workspace_ref"], err["holder_surface"],
-                rerun_argv=rerun_argv)
+                rerun_argv=rerun_argv, retitle_required=protected_title)
         if kind == "not_in_cmux":
             return None, errors.not_in_cmux()
         return None, errors.info_needed(["self_title"], rerun_argv)

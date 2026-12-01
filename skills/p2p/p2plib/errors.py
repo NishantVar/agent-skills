@@ -67,23 +67,37 @@ def empty_message(rerun_argv: list[str] | None = None) -> dict:
 
 def title_collision(title: str, workspace_ref: str,
                     holder_surface: str,
-                    rerun_argv: list[str] | None = None) -> dict:
+                    rerun_argv: list[str] | None = None,
+                    retitle_required: bool = False) -> dict:
     """Another live agent in the workspace already holds `title`.
     Mechanical retry: pick a different --my-title and rerun. Envelope
     matches: retryable=True with rerun_argv populated. The agent must
     pick a fresh title from its own role context (do NOT bounce to the
-    human) — see also info_needed(self_title) instructional wording."""
+    human) — see also info_needed(self_title) instructional wording.
+
+    `retitle_required`: the colliding title is a fresh pane's protected
+    tab title, which only a deliberate retitle can leave, so the
+    guidance and rerun_argv add --retitle."""
+    rerun_argv = list(rerun_argv or [])
+    if retitle_required:
+        if "--retitle" not in rerun_argv:
+            rerun_argv.append("--retitle")
+        rerun_how = ("rerun with --my-title <new> --retitle (this "
+                     "pane's tab title is protected; only a deliberate "
+                     "--retitle leaves it)")
+    else:
+        rerun_how = "rerun with --my-title <new>"
     return _base(
         "title_collision",
         f"Tab title {title!r} is already held by another live tab at "
         f"{holder_surface} in workspace {workspace_ref}.",
-        "Pick a different --my-title (snake_case, role-reflective — "
-        "choose from your own role context, do not ask the human) and "
-        "rerun. Titles must be unique within a workspace; routing is "
-        "by (workspace, title).",
+        "Pick a different title (snake_case, role-reflective — choose "
+        "from your own role context, do not ask the human) and "
+        f"{rerun_how}. Titles must be unique within a workspace; routing "
+        "is by (workspace, title).",
         action="pick_self_title",
         retryable=True,
-        rerun_argv=rerun_argv or [],
+        rerun_argv=rerun_argv,
         holder_surface=holder_surface,
         workspace_ref=workspace_ref,
     )

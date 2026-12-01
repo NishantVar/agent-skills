@@ -414,6 +414,50 @@ def test_fresh_pane_with_p2p_shaped_title_retitle_renames(
     assert "ignored_my_title" not in out
 
 
+def test_fresh_pane_with_p2p_shaped_title_case_only_my_title_keeps_tab(
+        tmp_registry, fc):
+    """3d. A case-only --my-title difference on a protected fresh pane
+    still registers the tab title exactly as shown, with no rename."""
+    _fresh_pane_with_peer(fc, "leo_flux")
+    out = send.send("peer_a", "hi", my_title="Leo_Flux",
+                    fallback_self_title=None, rerun_argv=[])
+    assert out["ok"]
+    assert fc.renames == []
+    assert registry.get_self(MY_SURFACE)["title"] == "leo_flux"
+    assert fc.sent[0][2].startswith("[from: leo_flux]")
+
+
+def test_fresh_pane_kept_title_collision_guides_retitle(tmp_registry, fc):
+    """3e. When the protected tab title is already held by another live
+    tab, title_collision guides a deliberate --my-title <new> --retitle,
+    and that guided rerun registers, renames and delivers."""
+    _fresh_pane_with_peer(fc, "leo_flux")
+    fc.add(workspace_ref=MY_WS, workspace_title="Self",
+           surface_ref="surface:300", title="leo_flux")
+    registry.register("leo_flux", "surface:300", MY_WS,
+                      live_set={MY_SURFACE, "surface:200", "surface:300"})
+    rerun = ["agent_msg.py", "send", "--peer", "peer_a",
+             "--my-title", "security_engineer", "--message-file", "/tmp/x"]
+    out = send.send("peer_a", "hi", my_title="security_engineer",
+                    fallback_self_title=None, rerun_argv=rerun)
+    assert out["ok"] is False
+    assert out["code"] == "title_collision"
+    assert out["holder_surface"] == "surface:300"
+    assert "--retitle" in out["rerun_argv"]
+    assert "--retitle" in out["agent_instruction"]
+    assert fc.renames == []
+    assert fc.sent == []
+    assert registry.get_self(MY_SURFACE) is None
+
+    out = send.send("peer_a", "hi", my_title="leo_flux_2",
+                    fallback_self_title=None, rerun_argv=[],
+                    retitle=True)
+    assert out["ok"]
+    assert fc.renames == [(MY_SURFACE, "leo_flux_2")]
+    assert registry.get_self(MY_SURFACE)["title"] == "leo_flux_2"
+    assert fc.sent[0][2].startswith("[from: leo_flux_2]")
+
+
 def test_peer_not_found_when_workspace_empty_of_siblings(
         tmp_registry, fc):
     """The caller is the only agent in its workspace. A title miss
