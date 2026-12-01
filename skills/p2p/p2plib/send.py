@@ -3,7 +3,10 @@
 Single-identifier model: the cmux tab title is the routing key. There
 is no manifest `name` field anymore — `title` IS the identity.
 
-Self-naming precedence on first send (no existing manifest):
+Self-naming on first send (no existing manifest): when the tab title is
+already a p2p name (snake_case, not generic) and differs from --my-title,
+register under the tab title without renaming (the result names the
+ignored --my-title) unless --retitle. Otherwise precedence:
   1. --my-title (explicit caller choice; triggers tab rename + register)
   2. --bootstrap-suggested-title (from an inbound bootstrap)
   3. scrollback-derived fallback (from a [p2p-bootstrap] block in the
@@ -43,6 +46,8 @@ The non-trivial branches:
 
 from __future__ import annotations
 
+import re
+
 from . import bootstrap as _bootstrap
 from . import errors, registry, resolve, surface, transport
 
@@ -53,6 +58,14 @@ GENERIC_TITLES = frozenset({
     "", "claude", "claude-code", "codex", "gemini", "shell", "bash",
     "zsh",
 })
+
+# A tab title already shaped like a p2p name (snake_case, not a generic
+# runtime default) was set on purpose by whoever launched the pane.
+_P2P_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def _is_p2p_name(title: str) -> bool:
+    return bool(_P2P_NAME.match(title)) and title not in GENERIC_TITLES
 
 
 def _success(addressed: str, title: str | None, surf: str,
@@ -124,7 +137,10 @@ def _ensure_self(my_surface: str | None,
                  retitle: bool = False) -> tuple[dict | None, dict | None]:
     """Returns (self_manifest, handoff). Exactly one is non-None.
 
-    First send (no manifest) precedence: --my-title > bootstrap-suggested
+    First send (no manifest): if the current tab title is already a p2p
+    name (snake_case, not generic) and differs from --my-title, register
+    under the tab title without renaming, unless --retitle. Otherwise
+    precedence: --my-title > bootstrap-suggested
     > scrollback-fallback > current cmux title (if meaningful) >
     info_needed targeted at the calling agent. The current cmux tab title
     is adopted ONLY when it isn't a generic spawn default (`claude`,
@@ -172,6 +188,14 @@ def _ensure_self(my_surface: str | None,
             # route by the prior title, and a native subagent sharing
             # this pane would otherwise rename its parent.
             return existing, None
+    elif (my_title and not retitle and _is_p2p_name(current_title)
+          and my_title.casefold() != current_title.casefold()):
+        # Fresh pane whose launcher already gave it a p2p name (e.g. a
+        # Leo pane titled `leo_flux` with no manifest yet). A native
+        # subagent's first send lands here; register under the tab title
+        # rather than renaming the parent. `send` reports the ignored
+        # --my-title.
+        chosen = current_title
     else:
         chosen = my_title or bootstrap_suggested_title or fallback_self_title
         if chosen is None:
