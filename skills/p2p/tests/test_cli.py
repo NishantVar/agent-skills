@@ -53,6 +53,16 @@ def test_rerun_argv_carries_scope_and_one_way():
     assert "--one-way" in rerun
 
 
+def test_retitle_flag_parses_and_replays():
+    args = _parse(["send", "--peer", "p", "--my-title", "me",
+                   "--retitle", "--message", "hi"])
+    assert args.retitle is True
+    rerun = cli._build_rerun_argv(args)
+    assert "--retitle" in rerun
+    assert _parse(["send", "--peer", "p", "--message", "hi"]).retitle \
+        is False
+
+
 def test_bootstrap_parser_returns_workspace_and_window():
     text = "\n".join([
         "[p2p-bootstrap] You have an incoming peer-messaging connection.",

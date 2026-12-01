@@ -103,6 +103,8 @@ def _build_rerun_argv(args) -> list[str]:
         rerun += ["--peer-surface", args.peer_surface]
     if args.my_title:
         rerun += ["--my-title", args.my_title]
+    if args.retitle:
+        rerun += ["--retitle"]
     if args.bootstrap_suggested_title:
         rerun += ["--bootstrap-suggested-title",
                   args.bootstrap_suggested_title]
@@ -270,6 +272,7 @@ def cmd_send(args) -> int:
             scope_workspace_ref=scope_workspace_ref,
             scope_window_ref=scope_window_ref,
             one_way=args.one_way,
+            retitle=args.retitle,
         )
     except transport.TransportError as exc:
         _print_json({
@@ -351,7 +354,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--my-title", default=None,
                    help="Self title to register under on first call. "
                         "Cosmetically renames the cmux tab to match. "
-                        "Ignored if already registered.")
+                        "Ignored if already registered unless "
+                        "--retitle is also given.")
+    s.add_argument("--retitle", action="store_true",
+                   help="With --my-title: deliberately re-identify an "
+                        "already-registered surface (rename the tab, "
+                        "keep the prior title in former_titles).")
     s.add_argument("--my-name", default=None,
                    help=argparse.SUPPRESS)  # deprecated alias
     s.add_argument("--bootstrap-suggested-title", default=None,

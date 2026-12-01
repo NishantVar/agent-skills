@@ -858,13 +858,56 @@ def test_bootstrap_suggested_conflicting_with_existing_returns_handoff(
     # The prepared re-task replay swaps the soft suggested-title for the
     # deliberate --my-title override.
     assert "--bootstrap-suggested-title" not in out["rerun_argv"]
-    assert out["rerun_argv"][-2:] == ["--my-title", "flux_griller"]
+    assert out["rerun_argv"][-3:] == ["--my-title", "flux_griller",
+                                      "--retitle"]
+    assert "--retitle" in out["agent_instruction"]
 
 
-def test_my_title_reidentifies_over_existing_manifest(tmp_registry, fc):
-    """Deliberate re-identification: an explicit --my-title that differs
-    from the registered title re-registers under the new title, renames
-    the tab, preserves the prior title in former_titles for peer_renamed
+def test_differing_my_title_on_registered_surface_keeps_registered_title(
+        tmp_registry, fc):
+    """Subagent pane-title regression. A native subagent shares its
+    parent's pane and environment, so its send resolves to the parent's
+    already-registered surface. Its differing --my-title must NOT rename
+    the tab or re-register: the message goes out under the registered
+    title and the result says the asserted title was ignored."""
+    _seed_self(tmp_registry, title="leo_flux")
+    fc.surfaces[0].title = "leo_flux"
+    fc.add(workspace_ref=MY_WS, workspace_title="Self",
+           surface_ref="surface:200", title="flux_lead")
+    registry.register("flux_lead", "surface:200", MY_WS,
+                      live_set={MY_SURFACE, "surface:200"})
+    out = send.send("flux_lead", "ack", my_title="security_engineer",
+                    fallback_self_title=None, rerun_argv=[])
+    assert out["ok"]
+    assert fc.sent[0][2].startswith("[from: leo_flux]")
+    assert fc.renames == []
+    me = registry.get_self(MY_SURFACE)
+    assert me["title"] == "leo_flux"
+    assert "former_titles" not in me
+    assert out["self_title"] == "leo_flux"
+    assert out["ignored_my_title"] == "security_engineer"
+
+
+def test_matching_my_title_on_registered_surface_reports_nothing_ignored(
+        tmp_registry, fc):
+    _seed_self(tmp_registry, title="leo_flux")
+    fc.surfaces[0].title = "leo_flux"
+    fc.add(workspace_ref=MY_WS, workspace_title="Self",
+           surface_ref="surface:200", title="flux_lead")
+    registry.register("flux_lead", "surface:200", MY_WS,
+                      live_set={MY_SURFACE, "surface:200"})
+    out = send.send("flux_lead", "ack", my_title="leo_flux",
+                    fallback_self_title=None, rerun_argv=[])
+    assert out["ok"]
+    assert "ignored_my_title" not in out
+    assert fc.renames == []
+
+
+def test_my_title_with_retitle_reidentifies_over_existing_manifest(
+        tmp_registry, fc):
+    """Deliberate re-identification: --my-title plus --retitle on a
+    registered surface re-registers under the new title, renames the
+    tab, preserves the prior title in former_titles for peer_renamed
     bridging, and frames outgoing messages under the NEW identity. This is
     the resolution path the self_title_conflict handoff points a genuinely
     re-tasked agent toward."""
@@ -875,14 +918,17 @@ def test_my_title_reidentifies_over_existing_manifest(tmp_registry, fc):
     registry.register("flux_lead", "surface:200", MY_WS,
                       live_set={MY_SURFACE, "surface:200"})
     out = send.send("flux_lead", "ack", my_title="flux_griller",
-                    fallback_self_title=None, rerun_argv=[])
+                    fallback_self_title=None, rerun_argv=[],
+                    retitle=True)
     assert out["ok"]
     me = registry.get_self(MY_SURFACE)
     assert me["title"] == "flux_griller"
     assert me["former_titles"] == ["phase2_flux_issues"]
     my_tab = next(s for s in fc.surfaces if s.surface_ref == MY_SURFACE)
     assert my_tab.title == "flux_griller"
+    assert fc.renames == [(MY_SURFACE, "flux_griller")]
     assert fc.sent[0][2].startswith("[from: flux_griller]")
+    assert "ignored_my_title" not in out
 
 
 def test_bootstrap_suggested_matching_existing_is_noop(tmp_registry, fc):
